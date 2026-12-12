@@ -74,12 +74,7 @@ pub struct MetaEntry<'a> {
 #[derive(Debug, Clone)]
 pub struct TensorEntry<'a> {
     pub name: GgufString<'a>,
-    pub n_dims: u32,
-    pub shape: [u64; 8],
-    pub ty: crate::tensor::dtype::DType,
-    pub offset: u64,
-    pub nbytes: u64,
-    pub data: &'a [u8],
+    pub view: crate::tensor::views::TensorView<'a>,
     pub iq1_s_repack: Option<Box<[u8]>>,
 }
 

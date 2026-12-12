@@ -1,4 +1,4 @@
-﻿#![allow(unsafe_op_in_unsafe_fn)]
+#![allow(unsafe_op_in_unsafe_fn)]
 
 use crate::gguf::{GgmlType, TensorEntry};
 use crate::kernel::quant::{bf16_to_f32, f16_to_f32};
@@ -329,11 +329,11 @@ impl TensorEntry<'_> {
     /// built one and it covers every row of every block.
     #[inline]
     fn repacked_iq1_s(&self, blocks: usize) -> Option<&[u8]> {
-        if self.ty != GgmlType::Iq1S {
+        if self.view.dtype() != GgmlType::Iq1S {
             return None;
         }
         let repacked = self.iq1_s_repack.as_deref()?;
-        let rows = self.shape[1] as usize;
+        let rows = self.view.shape().rows();
         if repacked.len() < rows * blocks * iq::IQ1S_REPACK_BLOCK_BYTES {
             return None;
         }
@@ -497,21 +497,23 @@ impl RowTargets {
 
 impl Q38TensorOps for TensorEntry<'_> {
     fn tensor_row_f32(&self, output: &mut [f32], row: u64) -> Q38CoreResult<()> {
-        let width = self.shape[0] as usize;
-        let rows = self.shape[1];
-        if self.n_dims != 2 || row >= rows {
+        let view = self.view;
+        let shape = view.shape();
+        let width = shape.cols();
+        let rows = shape.rows() as u64;
+        let ty = view.dtype();
+        if shape.ndim() != 2 || row >= rows {
             return Err(Q38CoreError::RowOutOfBounds { row, rows });
         }
-        let rbytes =
-            row_bytes(self.ty, width).ok_or(Q38CoreError::UnsupportedQuantType(self.ty as u32))?;
+        let rbytes = row_bytes(ty, width).ok_or(Q38CoreError::UnsupportedQuantType(ty as u32))?;
         if output.len() < width {
             return Err(Q38CoreError::ShapeMismatch {
                 expected: width as u64,
                 got: output.len() as u64,
             });
         }
-        let data = &self.data[row as usize * rbytes..(row as usize + 1) * rbytes];
-        match self.ty {
+        let data = &view.as_bytes()[row as usize * rbytes..(row as usize + 1) * rbytes];
+        match ty {
             GgmlType::F32 => {
                 for (i, out) in output[..width].iter_mut().enumerate() {
                     *out = read_f32(&data[i * 4..]);
@@ -528,45 +530,49 @@ impl Q38TensorOps for TensorEntry<'_> {
                 }
             }
             ty if supported_f32_gemv(ty) => {
-                dequantize_quant_row(data, &mut output[..width], self.ty);
+                dequantize_quant_row(data, &mut output[..width], ty);
             }
-            _ => return Err(Q38CoreError::UnsupportedQuantType(self.ty as u32)),
+            _ => return Err(Q38CoreError::UnsupportedQuantType(ty as u32)),
         }
         Ok(())
     }
 
     fn tensor_dot_row_f32(&self, input: &[f32], row: u64) -> Q38CoreResult<f32> {
-        let width = self.shape[0] as usize;
-        let rows = self.shape[1];
-        if self.n_dims != 2 || row >= rows {
+        let view = self.view;
+        let shape = view.shape();
+        let width = shape.cols();
+        let rows = shape.rows() as u64;
+        let ty = view.dtype();
+        if shape.ndim() != 2 || row >= rows {
             return Err(Q38CoreError::RowOutOfBounds { row, rows });
         }
-        if !supported_f32_gemv(self.ty) {
-            return Err(Q38CoreError::UnsupportedQuantType(self.ty as u32));
+        if !supported_f32_gemv(ty) {
+            return Err(Q38CoreError::UnsupportedQuantType(ty as u32));
         }
-        let rbytes =
-            row_bytes(self.ty, width).ok_or(Q38CoreError::UnsupportedQuantType(self.ty as u32))?;
+        let rbytes = row_bytes(ty, width).ok_or(Q38CoreError::UnsupportedQuantType(ty as u32))?;
         if input.len() < width {
             return Err(Q38CoreError::ShapeMismatch {
                 expected: width as u64,
                 got: input.len() as u64,
             });
         }
-        let data = &self.data[row as usize * rbytes..(row as usize + 1) * rbytes];
-        Ok(dot_row(data, &input[..width], width, self.ty))
+        let data = &view.as_bytes()[row as usize * rbytes..(row as usize + 1) * rbytes];
+        Ok(dot_row(data, &input[..width], width, ty))
     }
 
     fn tensor_gemv_f32(&self, output: &mut [f32], input: &[f32]) -> Q38CoreResult<()> {
-        let width = self.shape[0] as usize;
-        let rows = self.shape[1] as usize;
-        if self.n_dims != 2 {
+        let view = self.view;
+        let shape = view.shape();
+        let width = shape.cols();
+        let rows = shape.rows();
+        let ty = view.dtype();
+        if shape.ndim() != 2 {
             return Err(Q38CoreError::Gguf("tensor is not 2-dimensional".into()));
         }
-        if !supported_f32_gemv(self.ty) {
-            return Err(Q38CoreError::UnsupportedQuantType(self.ty as u32));
+        if !supported_f32_gemv(ty) {
+            return Err(Q38CoreError::UnsupportedQuantType(ty as u32));
         }
-        let rbytes =
-            row_bytes(self.ty, width).ok_or(Q38CoreError::UnsupportedQuantType(self.ty as u32))?;
+        let rbytes = row_bytes(ty, width).ok_or(Q38CoreError::UnsupportedQuantType(ty as u32))?;
         if input.len() < width {
             return Err(Q38CoreError::ShapeMismatch {
                 expected: width as u64,
@@ -579,30 +585,27 @@ impl Q38TensorOps for TensorEntry<'_> {
                 got: output.len() as u64,
             });
         }
-        let weights = self.data;
+        let weights = view.as_bytes();
         let input = &input[..width];
         gemv_rows(output, rows, width, |row| {
-            dot_row(
-                &weights[row * rbytes..(row + 1) * rbytes],
-                input,
-                width,
-                self.ty,
-            )
+            dot_row(&weights[row * rbytes..(row + 1) * rbytes], input, width, ty)
         });
         Ok(())
     }
 
     fn tensor_gemv_q8_k(&self, output: &mut [f32], input: &[Q38Q8KBlock]) -> Q38CoreResult<()> {
-        let width = self.shape[0] as usize;
-        let rows = self.shape[1] as usize;
-        if self.n_dims != 2 {
+        let view = self.view;
+        let shape = view.shape();
+        let width = shape.cols();
+        let rows = shape.rows();
+        let ty = view.dtype();
+        if shape.ndim() != 2 {
             return Err(Q38CoreError::Gguf("tensor is not 2-dimensional".into()));
         }
-        if !supported_q8_k(self.ty) {
-            return Err(Q38CoreError::UnsupportedQuantType(self.ty as u32));
+        if !supported_q8_k(ty) {
+            return Err(Q38CoreError::UnsupportedQuantType(ty as u32));
         }
-        let rbytes =
-            row_bytes(self.ty, width).ok_or(Q38CoreError::UnsupportedQuantType(self.ty as u32))?;
+        let rbytes = row_bytes(ty, width).ok_or(Q38CoreError::UnsupportedQuantType(ty as u32))?;
         let blocks = width / BLOCK;
         if input.len() < blocks {
             return Err(Q38CoreError::ShapeMismatch {
@@ -616,7 +619,7 @@ impl Q38TensorOps for TensorEntry<'_> {
                 got: output.len() as u64,
             });
         }
-        let weights = self.data;
+        let weights = view.as_bytes();
         let activations = &input[..blocks];
         if let Some(repacked) = self.repacked_iq1_s(blocks) {
             let stride = blocks * iq::IQ1S_REPACK_BLOCK_BYTES;
@@ -630,7 +633,7 @@ impl Q38TensorOps for TensorEntry<'_> {
                 &weights[row * rbytes..(row + 1) * rbytes],
                 activations,
                 blocks,
-                self.ty,
+                ty,
             )
         });
         Ok(())
@@ -642,17 +645,19 @@ impl Q38TensorOps for TensorEntry<'_> {
         input: &[f32],
         batch_size: u32,
     ) -> Q38CoreResult<()> {
-        let width = self.shape[0] as usize;
-        let rows = self.shape[1] as usize;
+        let view = self.view;
+        let shape = view.shape();
+        let width = shape.cols();
+        let rows = shape.rows();
+        let ty = view.dtype();
         let batch = batch_size as usize;
-        if self.n_dims != 2 || batch == 0 {
+        if shape.ndim() != 2 || batch == 0 {
             return Err(Q38CoreError::Gguf("tensor is not 2-dimensional".into()));
         }
-        if !supported_f32_gemv(self.ty) {
-            return Err(Q38CoreError::UnsupportedQuantType(self.ty as u32));
+        if !supported_f32_gemv(ty) {
+            return Err(Q38CoreError::UnsupportedQuantType(ty as u32));
         }
-        let rbytes =
-            row_bytes(self.ty, width).ok_or(Q38CoreError::UnsupportedQuantType(self.ty as u32))?;
+        let rbytes = row_bytes(ty, width).ok_or(Q38CoreError::UnsupportedQuantType(ty as u32))?;
         if input.len() < batch * width {
             return Err(Q38CoreError::ShapeMismatch {
                 expected: (batch * width) as u64,
@@ -665,14 +670,14 @@ impl Q38TensorOps for TensorEntry<'_> {
                 got: output.len() as u64,
             });
         }
-        let weights = self.data;
+        let weights = view.as_bytes();
         gemm_rows(output, rows, batch, width * batch, |row, token| {
             let start = token * width;
             dot_row(
                 &weights[row * rbytes..(row + 1) * rbytes],
                 &input[start..start + width],
                 width,
-                self.ty,
+                ty,
             )
         });
         Ok(())
@@ -684,17 +689,19 @@ impl Q38TensorOps for TensorEntry<'_> {
         input: &[Q38Q8KBlock],
         batch_size: u32,
     ) -> Q38CoreResult<()> {
-        let width = self.shape[0] as usize;
-        let rows = self.shape[1] as usize;
+        let view = self.view;
+        let shape = view.shape();
+        let width = shape.cols();
+        let rows = shape.rows();
+        let ty = view.dtype();
         let batch = batch_size as usize;
-        if self.n_dims != 2 || batch == 0 {
+        if shape.ndim() != 2 || batch == 0 {
             return Err(Q38CoreError::Gguf("tensor is not 2-dimensional".into()));
         }
-        if !supported_q8_k(self.ty) {
-            return Err(Q38CoreError::UnsupportedQuantType(self.ty as u32));
+        if !supported_q8_k(ty) {
+            return Err(Q38CoreError::UnsupportedQuantType(ty as u32));
         }
-        let rbytes =
-            row_bytes(self.ty, width).ok_or(Q38CoreError::UnsupportedQuantType(self.ty as u32))?;
+        let rbytes = row_bytes(ty, width).ok_or(Q38CoreError::UnsupportedQuantType(ty as u32))?;
         let blocks = width / BLOCK;
         if input.len() < batch * blocks {
             return Err(Q38CoreError::ShapeMismatch {
@@ -708,7 +715,7 @@ impl Q38TensorOps for TensorEntry<'_> {
                 got: output.len() as u64,
             });
         }
-        let weights = self.data;
+        let weights = view.as_bytes();
         let activations = &input[..batch * blocks];
         if let Some(repacked) = self.repacked_iq1_s(blocks) {
             let stride = blocks * iq::IQ1S_REPACK_BLOCK_BYTES;
@@ -731,7 +738,7 @@ impl Q38TensorOps for TensorEntry<'_> {
             activations,
             blocks,
             width * batch,
-            self.ty,
+            ty,
         );
         Ok(())
     }

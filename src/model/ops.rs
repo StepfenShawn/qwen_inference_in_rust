@@ -182,13 +182,15 @@ fn expect_tensor(
     f32_only: bool,
 ) -> Result<(), i32> {
     let dimensions = if rows != 0 { 2 } else { 1 };
-    let shape_ok = tensor.n_dims == dimensions
-        && tensor.shape[0] == width
-        && (rows == 0 || tensor.shape[1] == rows);
+    let shape = tensor.view.shape();
+    let shape_ok = shape.ndim() == dimensions
+        && shape.cols() as u64 == width
+        && (rows == 0 || shape.dim(0) as u64 == rows);
+    let ty = tensor.view.dtype();
     let type_ok = if f32_only {
-        tensor.ty == GgmlType::F32
+        ty == GgmlType::F32
     } else {
-        matrix_type_supported(tensor.ty)
+        matrix_type_supported(ty)
     };
     if shape_ok && type_ok {
         return Ok(());
@@ -499,16 +501,13 @@ fn validate_mtp_contract(
 /// Read element `index` of a 1-D F32 tensor. Model scalars (`ssm_a`,
 /// `ssm_dt.bias`) and every RMSNorm weight are stored unpacked.
 fn scalar(tensor: &TensorEntry<'_>, index: usize) -> f32 {
-    if tensor.ty != GgmlType::F32 || tensor.n_dims != 1 || index as u64 >= tensor.shape[0] {
+    let view = tensor.view;
+    if view.dtype() != GgmlType::F32 || view.shape().ndim() != 1 || index >= view.shape().cols() {
         return f32::NAN;
     }
     let at = index * 4;
-    f32::from_le_bytes([
-        tensor.data[at],
-        tensor.data[at + 1],
-        tensor.data[at + 2],
-        tensor.data[at + 3],
-    ])
+    let data = view.as_bytes();
+    f32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
 }
 
 #[inline]
@@ -672,8 +671,8 @@ fn project(
     length: usize,
     weight: &TensorEntry<'_>,
 ) -> Result<(), i32> {
-    debug_assert_eq!(length as u64, weight.shape[0]);
-    let result = if matrix_type_q8_k(weight.ty) {
+    debug_assert_eq!(length, weight.view.shape().cols());
+    let result = if matrix_type_q8_k(weight.view.dtype()) {
         let blocks = length / BLOCK;
         let activations = quantized.get(..blocks).ok_or(-1)?;
         weight.tensor_gemv_q8_k(output, activations)
@@ -707,12 +706,13 @@ fn linear_core(
         return Err(-1);
     };
 
+    let conv_data = conv.view.as_bytes();
     for channel in 0..Q38_LINEAR_QKV_DIM {
         let state = &mut conv_state[channel * 3..channel * 3 + 3];
-        let mut value = state[0] * f32_at(conv.data, channel * 4);
-        value += state[1] * f32_at(conv.data, channel * 4 + 1);
-        value += state[2] * f32_at(conv.data, channel * 4 + 2);
-        value += qkv[channel] * f32_at(conv.data, channel * 4 + 3);
+        let mut value = state[0] * f32_at(conv_data, channel * 4);
+        value += state[1] * f32_at(conv_data, channel * 4 + 1);
+        value += state[2] * f32_at(conv_data, channel * 4 + 2);
+        value += qkv[channel] * f32_at(conv_data, channel * 4 + 3);
         state[0] = state[1];
         state[1] = state[2];
         state[2] = qkv[channel];
@@ -1066,8 +1066,8 @@ fn batch_project(
     length: usize,
     weight: &TensorEntry<'_>,
 ) -> Result<(), i32> {
-    debug_assert_eq!(length as u64, weight.shape[0]);
-    let result = if matrix_type_q8_k(weight.ty) {
+    debug_assert_eq!(length, weight.view.shape().cols());
+    let result = if matrix_type_q8_k(weight.view.dtype()) {
         weight.tensor_gemm_q8_k(output, quantized, count as u32)
     } else {
         weight.tensor_gemm_f32(output, input, count as u32)

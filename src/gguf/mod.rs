@@ -3,6 +3,9 @@ pub mod entry;
 use memmap2::Mmap;
 use std::{fs::File, path::Path};
 
+use crate::tensor::shape::Shape;
+use crate::tensor::views::TensorView;
+
 pub type GgmlType = crate::tensor::dtype::DType;
 pub type GgufString<'a> = crate::gguf::entry::GgufString<'a>;
 pub type MetaEntry<'a> = crate::gguf::entry::MetaEntry<'a>;
@@ -114,6 +117,17 @@ impl<'a> Reader<'a> {
         }
         false
     }
+}
+
+/// A tensor descriptor read straight from the GGUF header, before its bytes are
+/// bound to the mapping. `shape` is kept in GGUF order (innermost axis first).
+struct TensorDesc<'a> {
+    name: GgufString<'a>,
+    n_dims: u32,
+    shape: [u64; GGUF_MAX_DIMS],
+    ty: GgmlType,
+    offset: u64,
+    nbytes: u64,
 }
 
 pub struct Gguf {
@@ -228,7 +242,11 @@ impl Gguf {
         Ok(())
     }
 
-    fn parse_tensors(&mut self, reader: &mut Reader<'static>, count: u64) -> Result<(), GgufError> {
+    fn parse_tensors(
+        reader: &mut Reader<'static>,
+        count: u64,
+    ) -> Result<Vec<TensorDesc<'static>>, GgufError> {
+        let mut tensors = Vec::with_capacity(count as usize);
         for _ in 0..count {
             let name = reader.string().ok_or(GgufError::Invalid("tensor name"))?;
             let n_dims = reader.u32();
@@ -262,18 +280,16 @@ impl Gguf {
             }
             let nbytes = elements / block_elements * block_bytes;
 
-            self.tensors.push(TensorEntry {
+            tensors.push(TensorDesc {
                 name,
                 n_dims,
                 shape,
                 ty,
                 offset,
                 nbytes,
-                data: &[],
-                iq1_s_repack: None,
             });
         }
-        Ok(())
+        Ok(tensors)
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self, GgufError> {
@@ -306,7 +322,7 @@ impl Gguf {
         };
 
         gguf.parse_metadata(&mut reader, metadata_count)?;
-        gguf.parse_tensors(&mut reader, tensor_count)?;
+        let descs = Gguf::parse_tensors(&mut reader, tensor_count)?;
 
         if let Some(m) = gguf.find_meta("general.alignment") {
             if m.ty == MetaType::Uint32 && m.data.len() == 4 {
@@ -330,24 +346,49 @@ impl Gguf {
         gguf.data_offset = data_offset;
 
         let mapping_size = bytes.len() as u64;
-        for tensor in gguf.tensors.iter_mut() {
+        for desc in descs {
             let start = data_offset
-                .checked_add(tensor.offset)
+                .checked_add(desc.offset)
                 .ok_or(GgufError::Invalid("tensor offset overflow"))?;
             let end = start
-                .checked_add(tensor.nbytes)
+                .checked_add(desc.nbytes)
                 .ok_or(GgufError::Invalid("tensor nbytes overflow"))?;
             if end > mapping_size {
                 return Err(GgufError::Invalid("tensor outside GGUF file"));
             }
-            tensor.data = unsafe {
-                std::slice::from_raw_parts(
-                    bytes.as_ptr().add(start as usize),
-                    tensor.nbytes as usize,
-                )
+            let data = unsafe {
+                std::slice::from_raw_parts(bytes.as_ptr().add(start as usize), desc.nbytes as usize)
             };
+            let shape = shape_from_gguf(desc.n_dims, &desc.shape)?;
+            let view = TensorView::new(shape, desc.ty, data)
+                .map_err(|_| GgufError::Invalid("tensor byte length mismatch"))?;
+            gguf.tensors.push(TensorEntry {
+                name: desc.name,
+                view,
+                iq1_s_repack: None,
+            });
         }
 
         Ok(gguf)
     }
+}
+
+/// Convert a GGUF shape (innermost axis first, up to 8 axes) into a [`Shape`]
+/// (outermost axis first, up to [`MAX_DIMS`](crate::tensor::shape::MAX_DIMS)).
+fn shape_from_gguf(n_dims: u32, shape: &[u64; GGUF_MAX_DIMS]) -> Result<Shape, GgufError> {
+    let ndim = n_dims as usize;
+    if ndim > crate::tensor::shape::MAX_DIMS {
+        return Err(GgufError::Invalid("tensor has too many dimensions"));
+    }
+    let mut dims = [0usize; crate::tensor::shape::MAX_DIMS];
+    for axis in 0..ndim {
+        let length = shape[ndim - 1 - axis];
+        let length =
+            usize::try_from(length).map_err(|_| GgufError::Invalid("tensor axis too large"))?;
+        if length > u32::MAX as usize {
+            return Err(GgufError::Invalid("tensor axis too large"));
+        }
+        dims[axis] = length;
+    }
+    Ok(Shape::new(&dims[..ndim]))
 }

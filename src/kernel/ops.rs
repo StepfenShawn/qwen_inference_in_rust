@@ -14,30 +14,33 @@ use crate::kernel::{Q38_Q8_K_BLOCK_SIZE, Q38CoreError, Q38CoreResult, Q38Iq1sRep
 impl Q38Iq1sRepack for Gguf {
     fn prepare_iq1_s_repacks(&mut self) -> Q38CoreResult<()> {
         for tensor in self.tensors_mut() {
-            if tensor.ty != GgmlType::Iq1S || tensor.n_dims != 2 {
+            let view = tensor.view;
+            let shape = view.shape();
+            if view.dtype() != GgmlType::Iq1S || shape.ndim() != 2 {
                 continue;
             }
-            let width = tensor.shape[0];
-            let rows = tensor.shape[1];
+            let width = shape.cols() as u64;
+            let rows = shape.rows();
             if width % Q38_Q8_K_BLOCK_SIZE as u64 != 0 {
                 continue;
             }
             let blocks = (width / Q38_Q8_K_BLOCK_SIZE as u64) as usize;
-            let block_count =
-                blocks
-                    .checked_mul(rows as usize)
-                    .ok_or(Q38CoreError::ShapeMismatch {
-                        expected: width,
-                        got: rows,
-                    })?;
+            let block_count = blocks
+                .checked_mul(rows)
+                .ok_or(Q38CoreError::ShapeMismatch {
+                    expected: width,
+                    got: rows as u64,
+                })?;
+            let data = view.as_bytes();
             let source_bytes = block_count * IQ1S_BLOCK_BYTES;
-            if source_bytes > tensor.data.len() {
+            if source_bytes > data.len() {
                 return Err(Q38CoreError::ShapeMismatch {
-                    expected: tensor.data.len() as u64,
+                    expected: data.len() as u64,
                     got: source_bytes as u64,
                 });
             }
-            tensor.iq1_s_repack = Some(repack_iq1_s(tensor.data, block_count).into_boxed_slice());
+            let repacked = repack_iq1_s(data, block_count).into_boxed_slice();
+            tensor.iq1_s_repack = Some(repacked);
         }
         Ok(())
     }
