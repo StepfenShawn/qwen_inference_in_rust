@@ -1587,34 +1587,6 @@ impl<'a> Q38Model<'a> {
         Ok(())
     }
 
-    /// Evaluate one token through the first `layer_count` blocks and hand back
-    /// the resulting hidden state. A fresh/reset model is required when
-    /// comparing layer boundaries.
-    pub fn forward_token_layers(
-        &mut self,
-        token_id: u32,
-        layer_count: usize,
-        hidden_out: &mut [f32],
-    ) -> Result<(), i32> {
-        if token_id as usize >= Q38_VOCAB
-            || layer_count > Q38_LAYERS
-            || self.position >= self.context_length
-            || hidden_out.len() < Q38_HIDDEN
-        {
-            return Err(-1);
-        }
-        let embedding = self.embedding;
-        embedding
-            .tensor_row_f32(&mut self.scratch.hidden, token_id as u64)
-            .map_err(|_| -1)?;
-        for layer in 0..layer_count {
-            self.layer_forward(layer)?;
-        }
-        hidden_out[..Q38_HIDDEN].copy_from_slice(&self.scratch.hidden);
-        self.position += 1;
-        Ok(())
-    }
-
     fn layer_forward(&mut self, layer: usize) -> Result<(), i32> {
         rmsnorm(
             &mut self.scratch.norm,
@@ -2162,46 +2134,6 @@ fn batch_target_eval(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn probe_token() -> u32 {
-        std::env::var("Q38_PROBE_TOKEN")
-            .ok()
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(1000)
-    }
-
-    fn probe_layers() -> Vec<usize> {
-        std::env::var("Q38_PROBE_LAYERS")
-            .ok()
-            .map(|value| {
-                value
-                    .split(',')
-                    .filter_map(|part| part.trim().parse().ok())
-                    .collect()
-            })
-            .filter(|layers: &Vec<usize>| !layers.is_empty())
-            .unwrap_or_else(|| vec![1, 4, 16, 32, 48, 64])
-    }
-
-    #[test]
-    fn forward_layer_probe() {
-        let gguf = Gguf::open("Qwen3.8-27B-UD-Q4_K_M.gguf").unwrap();
-        let token = probe_token();
-        for layers in probe_layers() {
-            let mut model = Q38Model::open_gguf(&gguf, 16).unwrap();
-            let mut hidden = vec![0.0f32; Q38_HIDDEN];
-            model
-                .forward_token_layers(token, layers, &mut hidden)
-                .unwrap();
-            let sum: f64 = hidden.iter().map(|value| *value as f64).sum();
-            let abs: f64 = hidden.iter().map(|value| (*value as f64).abs()).sum();
-            print!("layers={layers} sum={sum:.9} abs={abs:.9} first=");
-            for (i, value) in hidden[..8].iter().enumerate() {
-                print!("{}{value:.9}", if i > 0 { "," } else { "" });
-            }
-            println!();
-        }
-    }
 
     fn assert_same_bits(actual: &[f32], expected: &[f32], what: &str) {
         assert_eq!(actual.len(), expected.len(), "{what}: length differs");
