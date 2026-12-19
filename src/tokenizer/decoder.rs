@@ -1,34 +1,8 @@
-const CP2BYTE_MAX: usize = 512;
-
-const fn build_cp2byte() -> [i16; CP2BYTE_MAX] {
-    let mut table = [-1i16; CP2BYTE_MAX];
-    let mut extra: u32 = 0;
-    let mut byte: u32 = 0;
-
-    while byte < 256 {
-        let direct = (byte >= 33 && byte <= 126)
-            || (byte >= 161 && byte <= 172)
-            || (byte >= 174 && byte <= 255);
-        let cp = if direct {
-            byte
-        } else {
-            let cp = 256 + extra;
-            extra += 1;
-            cp
-        };
-        table[cp as usize] = byte as i16;
-        byte += 1;
-    }
-    debug_assert!(extra == 68, "expected 188 direct-mapped bytes");
-    table
-}
-
-const CP2BYTE: [i16; CP2BYTE_MAX] = build_cp2byte();
+use super::byte_level::char_to_byte;
 
 pub struct ByteDecoder {
     tokens: Vec<String>,
     added: Vec<bool>,
-    cp2byte: [i16; CP2BYTE_MAX],
     pending: Vec<u8>,
 }
 
@@ -37,7 +11,6 @@ impl ByteDecoder {
         Self {
             tokens,
             added,
-            cp2byte: CP2BYTE,
             pending: Vec::new(),
         }
     }
@@ -65,9 +38,9 @@ impl ByteDecoder {
         let token = &self.tokens[idx];
         self.pending.reserve(token.len());
         for ch in token.chars() {
-            match self.cp2byte.get(ch as usize).copied().unwrap_or(-1) {
-                byte if byte >= 0 => self.pending.push(byte as u8),
-                _ => {
+            match char_to_byte(ch) {
+                Some(byte) => self.pending.push(byte),
+                None => {
                     let mut buf = [0u8; 4];
                     let encoded = ch.encode_utf8(&mut buf).as_bytes().to_vec();
                     self.pending.extend_from_slice(&encoded);

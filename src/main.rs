@@ -15,7 +15,7 @@ use std::io::{self, BufReader, Write};
 use std::net::TcpListener;
 use std::sync::mpsc::channel;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use tokenizers::Tokenizer;
+use tokenizer::Tokenizer;
 
 use crate::model::sampler::Sampler;
 
