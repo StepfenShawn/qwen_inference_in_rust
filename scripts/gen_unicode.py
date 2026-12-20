@@ -21,7 +21,7 @@ def ranges(cats):
         if cat and cat[0] in cats:
             if lo is None:
                 lo = hi = cp
-            elif cp == hi + 1:
+            elif hi is not None and cp == hi + 1:
                 hi = cp
             else:
                 yield lo, hi
@@ -87,4 +87,3 @@ pub fn is_lm(c: u32) -> bool {
     is_l(c) || is_m(c)
 }
 """)
-

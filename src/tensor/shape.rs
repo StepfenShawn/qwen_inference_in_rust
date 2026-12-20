@@ -30,35 +30,6 @@ impl Shape {
         }
     }
 
-    /// Row-major `[rows, cols]`.
-    pub const fn from2(rows: usize, cols: usize) -> Self {
-        assert!(rows > 0 && cols > 0, "shape axes must be non-zero");
-        Self {
-            dims: [rows as u32, cols as u32, 0, 0],
-            ndim: 2,
-        }
-    }
-
-    /// A single row.
-    pub const fn from1(cols: usize) -> Self {
-        assert!(cols > 0, "shape axes must be non-zero");
-        Self {
-            dims: [cols as u32, 0, 0, 0],
-            ndim: 1,
-        }
-    }
-
-    pub const fn from3(rows: usize, middle: usize, cols: usize) -> Self {
-        assert!(
-            rows > 0 && middle > 0 && cols > 0,
-            "shape axes must be non-zero"
-        );
-        Self {
-            dims: [rows as u32, middle as u32, cols as u32, 0],
-            ndim: 3,
-        }
-    }
-
     pub const fn ndim(&self) -> usize {
         self.ndim as usize
     }

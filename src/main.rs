@@ -205,7 +205,7 @@ fn cli_mode_entry(
     prompt: &String,
     opts: &Options,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let encoding = tokenizer.encode(prompt.as_str(), false)?;
+    let encoding = tokenizer.encode(prompt.as_str())?;
     let ids: Vec<u32> = encoding.get_ids().to_vec();
     if ids.is_empty() {
         return Err("prompt produced no tokens".into());
@@ -398,7 +398,7 @@ fn server_mode_entry(
     // The model thread: requests are decoded one at a time, which is also the
     // bandwidth-optimal schedule for a single checkpoint.
     for job in job_rx {
-        let ids = match tokenizer.encode(job.prompt.as_str(), false) {
+        let ids = match tokenizer.encode(job.prompt.as_str()) {
             Ok(encoding) => encoding.get_ids().to_vec(),
             Err(error) => {
                 let _ = job

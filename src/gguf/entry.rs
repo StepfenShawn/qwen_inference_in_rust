@@ -81,7 +81,7 @@ pub struct TensorEntry<'a> {
 impl MetaEntry<'_> {
     pub fn extract_string_array(&self) -> Vec<String> {
         let mut result = Vec::with_capacity(self.count as usize);
-        let mut pos = 0 as usize;
+        let mut pos = 0;
         let data = self.data;
         for _ in 0..self.count {
             let len = u64::from_le_bytes(data[pos..pos + 8].try_into().unwrap()) as usize;
@@ -95,7 +95,7 @@ impl MetaEntry<'_> {
 
     pub fn extract_i32_array(&self) -> Vec<i32> {
         let mut result = Vec::with_capacity(self.count as usize);
-        let mut pos = 0 as usize;
+        let mut pos = 0;
         let data = self.data;
         for _ in 0..self.count {
             result.push(i32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()));

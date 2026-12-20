@@ -57,7 +57,11 @@ impl Bpe {
         }
 
         for part in parts {
-            let id = self.vocab.get(part.as_str()).copied().unwrap_or(self.unk_id);
+            let id = self
+                .vocab
+                .get(part.as_str())
+                .copied()
+                .unwrap_or(self.unk_id);
             out.push(id);
         }
     }

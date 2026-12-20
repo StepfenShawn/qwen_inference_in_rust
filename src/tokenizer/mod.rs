@@ -1,6 +1,6 @@
-pub mod decoder;
 mod bpe;
 mod byte_level;
+pub mod decoder;
 mod pre_token;
 mod tok_unicode;
 
@@ -49,13 +49,8 @@ impl Tokenizer {
         self.bpe.token_to_id(token)
     }
 
-    /// Encode `text` into token ids. Special tokens are always matched atomically;
-    /// `_add_special_tokens` only exists for API compatibility (no BOS/EOS is added).
-    pub fn encode(
-        &self,
-        text: &str,
-        _add_special_tokens: bool,
-    ) -> Result<Encoding, TokenizerError> {
+    /// Encode `text` into token ids.
+    pub fn encode(&self, text: &str) -> Result<Encoding, TokenizerError> {
         let mut ids = Vec::new();
         let mut pos = 0;
         let mut plain_start = 0;
@@ -136,7 +131,7 @@ pub fn build_tokenizer_and_decoder_from_gguf(
             }
         }
     }
-    specials.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    specials.sort_by_key(|k| std::cmp::Reverse(k.0.len()));
 
     let tokenizer = Tokenizer {
         bpe: Bpe::new(vocab, merges, unk_id),
@@ -160,13 +155,12 @@ pub fn get_all_control_token_ids(gguf: &Gguf) -> Vec<u32> {
         .unwrap_or_default()
 }
 
-/// 根据 token_type 查找特殊 token
-/// GGUF token_type 枚举: 1=Normal, 2=Unknown, 3=Control, 4=UserDefined, 5=Unused, 6=Byte
 fn find_special_token(
     tokens: &[String],
     token_types: &Option<Vec<i32>>,
     kind: &str,
 ) -> Option<String> {
+    // 1=Normal, 2=Unknown, 3=Control, 4=UserDefined, 5=Unused, 6=Byte
     let types = token_types.as_ref()?;
     let target_type = match kind {
         "unknown" => 2,
@@ -195,7 +189,7 @@ mod tests {
             bpe: Bpe::new(vocab, Vec::new(), 0),
             specials: vec![("<s>x".to_string(), 2), ("<s>".to_string(), 1)],
         };
-        let ids = tokenizer.encode("a<s>x<s>", false).unwrap();
+        let ids = tokenizer.encode("a<s>x<s>").unwrap();
         assert_eq!(ids.get_ids(), &[3, 2, 1]);
     }
 }

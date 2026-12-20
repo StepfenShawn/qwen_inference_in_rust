@@ -79,17 +79,17 @@ mod tests {
 
     #[test]
     fn shape_collapses_leading_axes_into_rows() {
-        let flat = Shape::from2(4, 8);
+        let flat = Shape::new(&[4, 8]);
         assert_eq!((flat.rows(), flat.cols(), flat.elems()), (4, 8, 32));
 
         // [heads, tokens, dim] addresses like a 2-D tensor with heads*tokens rows.
-        let ranked = Shape::from3(4, 8, 16);
+        let ranked = Shape::new(&[4, 8, 16]);
         assert_eq!(
             (ranked.rows(), ranked.cols(), ranked.elems()),
             (32, 16, 512)
         );
 
-        let single = Shape::from1(HIDDEN);
+        let single = Shape::new(&[HIDDEN]);
         assert_eq!((single.rows(), single.cols()), (1, HIDDEN));
         assert_eq!(Shape::new(&[4, 8]).dims(), &[4u32, 8]);
     }
@@ -131,7 +131,7 @@ mod tests {
     #[test]
     fn f32_view_roundtrips_and_slices_rows() {
         let values: Vec<f32> = (0..24).map(|i| i as f32).collect();
-        let view = TensorView::from_f32(Shape::from2(3, 8), &values).unwrap();
+        let view = TensorView::from_f32(Shape::new(&[3, 8]), &values).unwrap();
 
         assert_eq!(view.rows(), 3);
         assert_eq!(view.row_bytes(), 32);
@@ -150,27 +150,27 @@ mod tests {
     fn new_rejects_short_buffers_and_bad_reshapes() {
         let bytes = [0u8; 64];
         assert!(matches!(
-            TensorView::new(Shape::from2(3, 8), DType::F32, &bytes),
+            TensorView::new(Shape::new(&[3, 8]), DType::F32, &bytes),
             Err(TensorError::ByteLenMismatch {
                 expected: 96,
                 got: 64
             })
         ));
 
-        let view = TensorView::new(Shape::from2(2, 8), DType::F32, &bytes).unwrap();
-        assert!(view.reshape(Shape::from2(1, 16)).is_ok());
-        assert!(view.reshape(Shape::from2(3, 8)).is_err());
+        let view = TensorView::new(Shape::new(&[2, 8]), DType::F32, &bytes).unwrap();
+        assert!(view.reshape(Shape::new(&[1, 16])).is_ok());
+        assert!(view.reshape(Shape::new(&[3, 8])).is_err());
 
         // Re-cutting a quantized row would move its block boundaries.
         let packed = [0u8; 288];
-        let quant = TensorView::new(Shape::from2(1, 512), DType::Q4K, &packed).unwrap();
-        assert!(quant.reshape(Shape::from2(1, 256)).is_err());
+        let quant = TensorView::new(Shape::new(&[1, 512]), DType::Q4K, &packed).unwrap();
+        assert!(quant.reshape(Shape::new(&[1, 256])).is_err());
         assert!(quant.as_f32().is_none());
     }
 
     #[test]
     fn buffer_rows_are_aligned_and_contiguous() {
-        let mut buf = TensorBuf::zeros(Shape::from2(2, 8), DType::F32).unwrap();
+        let mut buf = TensorBuf::zeros(Shape::new(&[2, 8]), DType::F32).unwrap();
         assert_eq!(buf.nbytes(), 64);
         assert_eq!(buf.as_ptr().addr() % TENSOR_ALIGN, 0);
 
@@ -185,9 +185,9 @@ mod tests {
 
     #[test]
     fn quantized_buffer_allocates_whole_blocks() {
-        let buf = TensorBuf::zeros(Shape::from3(2, 3, 512), DType::Q4K).unwrap();
+        let buf = TensorBuf::zeros(Shape::new(&[2, 3, 512]), DType::Q4K).unwrap();
         assert_eq!(buf.rows(), 6);
         assert_eq!(buf.nbytes(), 6 * 288);
-        assert!(TensorBuf::zeros(Shape::from2(1, 100), DType::Q4K).is_err());
+        assert!(TensorBuf::zeros(Shape::new(&[1, 100]), DType::Q4K).is_err());
     }
 }

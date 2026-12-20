@@ -144,7 +144,7 @@ impl TensorBuf {
             return Err(TensorError::RowOutOfBounds { row, rows });
         }
         let width = self.nbytes() / rows;
-        let shape = Shape::from2(1, self.cols());
+        let shape = Shape::new(&[1, self.cols()]);
         TensorView::new(
             shape,
             self.dtype,
@@ -158,7 +158,7 @@ impl TensorBuf {
             return Err(TensorError::RowOutOfBounds { row, rows });
         }
         let width = self.nbytes() / rows;
-        let shape = Shape::from2(1, self.cols());
+        let shape = Shape::new(&[1, self.cols()]);
         TensorViewMut::new(
             shape,
             self.dtype,
